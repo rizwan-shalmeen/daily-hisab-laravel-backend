@@ -1,0 +1,71 @@
+<?php
+
+use App\Http\Controllers\Api\V1\Admin\AdminDashboardController;
+use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\CustomerController;
+use App\Http\Controllers\Api\V1\ExpenseController;
+use App\Http\Controllers\Api\V1\IncomeController;
+use App\Http\Controllers\Api\V1\KhataController;
+use App\Http\Controllers\Api\V1\ReportController;
+use App\Http\Controllers\Api\V1\SyncController;
+use App\Http\Middleware\EnsureAdminRole;
+use Illuminate\Support\Facades\Route;
+
+Route::prefix('v1')->group(function () {
+    // 1. Authentication Endpoints
+    Route::prefix('auth')->group(function () {
+        Route::post('register', [AuthController::class, 'register']);
+        Route::post('login', [AuthController::class, 'login']);
+        Route::post('forgot-password', [AuthController::class, 'forgotPassword']);
+        Route::post('reset-password', [AuthController::class, 'resetPassword']);
+
+        Route::middleware('auth:sanctum')->group(function () {
+            Route::post('logout', [AuthController::class, 'logout']);
+            Route::get('me', [AuthController::class, 'me']);
+        });
+    });
+
+    // 2. Protected Mobile & User Endpoints
+    Route::middleware('auth:sanctum')->group(function () {
+        // Customers (Udhaar)
+        Route::apiResource('customers', CustomerController::class);
+
+        // Khata Transactions
+        Route::get('customers/{customer}/transactions', [KhataController::class, 'index']);
+        Route::post('customers/{customer}/transactions', [KhataController::class, 'store']);
+        Route::put('khata/transactions/{transaction}', [KhataController::class, 'update']);
+        Route::delete('khata/transactions/{transaction}', [KhataController::class, 'destroy']);
+
+        // Expenses
+        Route::apiResource('expenses', ExpenseController::class);
+
+        // Incomes
+        Route::apiResource('incomes', IncomeController::class);
+
+        // Reports
+        Route::prefix('reports')->group(function () {
+            Route::get('dashboard', [ReportController::class, 'dashboard']);
+            Route::get('monthly', [ReportController::class, 'monthly']);
+            Route::get('categories', [ReportController::class, 'categories']);
+        });
+
+        // Offline Synchronization Engine
+        Route::prefix('sync')->group(function () {
+            Route::post('push', [SyncController::class, 'push']);
+            Route::get('pull', [SyncController::class, 'pull']);
+            Route::get('status', [SyncController::class, 'status']);
+        });
+
+        // 3. Admin Protected Endpoints
+        Route::prefix('admin')->middleware('admin')->group(function () {
+            Route::get('stats', [AdminDashboardController::class, 'stats']);
+            Route::get('users', [AdminDashboardController::class, 'users']);
+            Route::patch('users/{user}/status', [AdminDashboardController::class, 'toggleUserStatus']);
+            Route::delete('users/{user}', [AdminDashboardController::class, 'deleteUserAccount']);
+            Route::get('categories', [AdminDashboardController::class, 'categories']);
+            Route::post('categories', [AdminDashboardController::class, 'storeCategory']);
+            Route::get('sync-errors', [AdminDashboardController::class, 'syncErrors']);
+            Route::get('activity-logs', [AdminDashboardController::class, 'activityLogs']);
+        });
+    });
+});

@@ -1,0 +1,8 @@
+.env
+.env.*
+tests/
+phpunit.xml
+.phpunit.cache/
+.editorconfig
+.gitattributes
+README.md

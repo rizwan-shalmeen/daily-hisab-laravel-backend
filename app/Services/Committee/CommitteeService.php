@@ -17,12 +17,24 @@ use Illuminate\Support\Str;
 class CommitteeService
 {
     /**
+     * Generate a unique 6-digit numeric invite code.
+     */
+    private function generateInviteCode(): string
+    {
+        do {
+            $code = str_pad((string) random_int(100000, 999999), 6, '0', STR_PAD_LEFT);
+        } while (Committee::where('invite_code', $code)->exists());
+
+        return $code;
+    }
+
+    /**
      * Create a new Committee and automatically initialize its periods.
      */
     public function createCommittee(User $user, array $data): Committee
     {
         return DB::transaction(function () use ($user, $data) {
-            $inviteCode = strtoupper(Str::random(8));
+            $inviteCode = $this->generateInviteCode();
 
             $committee = Committee::create([
                 'id' => $data['id'] ?? (string) Str::uuid(),

@@ -110,4 +110,26 @@ class AuthController extends Controller
             'data' => null,
         ]);
     }
+
+    public function updateFcmToken(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'fcm_token' => 'required|string',
+            'device_id' => 'nullable|string',
+        ]);
+
+        $user = $request->user();
+        $user->update(['fcm_token' => $validated['fcm_token']]);
+
+        if (!empty($validated['device_id'])) {
+            $user->devices()->where('device_id', $validated['device_id'])->update([
+                'fcm_token' => $validated['fcm_token'],
+            ]);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'FCM push token registered successfully',
+        ]);
+    }
 }

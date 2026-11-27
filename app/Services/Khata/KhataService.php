@@ -5,6 +5,8 @@ namespace App\Services\Khata;
 use App\Models\Customer;
 use App\Models\CustomerTransaction;
 use App\Models\User;
+use App\Services\User\UserSyncService;
+use App\Jobs\SendUserNotificationJob;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -39,6 +41,36 @@ class KhataService
             ]);
 
             $customer->recalculateBalance();
+
+            // Dispatch notification (Push + Email) to the customer if phone matches an existing or newly created user
+            if (!empty($customer->phone_number)) {
+                $linkedUser = UserSyncService::findOrCreateByPhone($customer->phone_number, $customer->name);
+                if ($linkedUser && $linkedUser->id !== $user->id) {
+                    $isCredit = $data['type'] === 'credit_given';
+                    $txTitle = $isCredit ? "Udhaar Given: Rs. " . number_format($data['amount']) : "Payment Received: Rs. " . number_format($data['amount']);
+                    $txBody = $isCredit
+                        ? "A new credit of Rs. " . number_format($data['amount']) . " was added by {$user->name}. Current balance: Rs. " . number_format($customer->fresh()->current_balance)
+                        : "A payment of Rs. " . number_format($data['amount']) . " was recorded by {$user->name}. Remaining balance: Rs. " . number_format($customer->fresh()->current_balance);
+
+                    SendUserNotificationJob::dispatch(
+                        $linkedUser->id,
+                        $txTitle,
+                        $txBody,
+                        [
+                            'From' => $user->name,
+                            'Transaction Type' => $isCredit ? 'Credit Given (Udhaar)' : 'Payment Received (Wasooli)',
+                            'Amount' => 'Rs. ' . number_format($data['amount']),
+                            'Date' => $data['transaction_date'],
+                            'New Current Balance' => 'Rs. ' . number_format($customer->fresh()->current_balance),
+                            'Note' => $data['description'] ?? 'N/A',
+                        ],
+                        [
+                            'type' => 'customer_transaction',
+                            'customer_id' => $customer->id,
+                        ]
+                    );
+                }
+            }
 
             return $tx;
         });

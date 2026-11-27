@@ -10,6 +10,8 @@ use App\Models\CommitteeMember;
 use App\Models\CommitteePayout;
 use App\Models\CommitteePeriod;
 use App\Models\User;
+use App\Services\User\UserSyncService;
+use App\Jobs\SendUserNotificationJob;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -174,13 +176,18 @@ class CommitteeService
                 return $existing;
             }
 
-            // If user_id is not given, see if mobile matches an existing user
+            // If user_id is not given, find or automatically register user by normalized phone
             $userId = $data['user_id'] ?? null;
-            if (!$userId && $normalizedPhone) {
-                $matchedUser = User::whereRaw("REPLACE(REPLACE(phone_number, '+', ''), ' ', '') LIKE ?", ["%{$normalizedPhone}%"])->first();
-                if ($matchedUser) {
-                    $userId = $matchedUser->id;
+            $normalizedMobile = null;
+            if (!empty($data['mobile_number'])) {
+                $userRecord = UserSyncService::findOrCreateByPhone($data['mobile_number'], $data['member_name']);
+                if ($userRecord) {
+                    $userId = $userRecord->id;
+                    $normalizedMobile = $userRecord->phone_number;
                 }
+            } elseif ($userId) {
+                $userRecord = User::find($userId);
+                $normalizedMobile = $userRecord?->phone_number;
             }
 
             $member = CommitteeMember::create([
@@ -188,7 +195,7 @@ class CommitteeService
                 'committee_id' => $committee->id,
                 'user_id' => $userId,
                 'member_name' => $data['member_name'],
-                'mobile_number' => $data['mobile_number'] ?? null,
+                'mobile_number' => $normalizedMobile ?: ($data['mobile_number'] ?? null),
                 'normalized_mobile_number' => $normalizedPhone,
                 'membership_status' => $data['membership_status'] ?? 'active',
                 'is_creator_member' => !empty($data['is_creator_member']),
@@ -229,6 +236,25 @@ class CommitteeService
                 'action' => 'member_added',
                 'description' => "Member '{$member->member_name}' added to committee.",
             ]);
+
+            // Dispatch background notification (Email & Firebase Push) if user exists
+            if ($member->user_id && (!$actor || $actor->id !== $member->user_id)) {
+                SendUserNotificationJob::dispatch(
+                    $member->user_id,
+                    "Added to Committee: {$committee->name}",
+                    "Assalam-o-Alaikum {$member->member_name}! You have been added as a member in '{$committee->name}' on Daily Hisab.",
+                    [
+                        'Committee Name' => $committee->name,
+                        'Contribution' => "Rs. " . number_format($committee->contribution_amount) . " / {$committee->frequency}",
+                        'Total Members' => $committee->total_members,
+                        'Start Date' => $committee->start_date,
+                    ],
+                    [
+                        'type' => 'committee_member_added',
+                        'committee_id' => $committee->id,
+                    ]
+                );
+            }
 
             return $member;
         });
@@ -284,6 +310,26 @@ class CommitteeService
                 'action' => 'contribution_recorded',
                 'description' => "Payment of Rs. {$paid} recorded for member {$contribution->member?->member_name} (Period {$contribution->period_number}).",
             ]);
+
+            // Notify member about payment recorded
+            if ($contribution->member?->user_id && $contribution->member->user_id !== $actor->id) {
+                SendUserNotificationJob::dispatch(
+                    $contribution->member->user_id,
+                    "Payment Received: Rs. " . number_format($paid),
+                    "Your payment of Rs. " . number_format($paid) . " for Period {$contribution->period_number} in '{$committee->name}' has been successfully recorded.",
+                    [
+                        'Committee' => $committee->name,
+                        'Period' => "Period #{$contribution->period_number}",
+                        'Amount Paid' => "Rs. " . number_format($paid),
+                        'Total Paid for Period' => "Rs. " . number_format($newTotalPaid),
+                        'Status' => strtoupper($status),
+                    ],
+                    [
+                        'type' => 'committee_payment_recorded',
+                        'committee_id' => $committee->id,
+                    ]
+                );
+            }
 
             return $contribution->fresh(['member', 'period']);
         });
@@ -351,6 +397,25 @@ class CommitteeService
                 'action' => 'draw_conducted',
                 'description' => "Period {$periodNumber} Lucky Draw winner is {$winner->member_name}.",
             ]);
+
+            // Notify winner and committee members about draw result
+            if ($winner->user_id) {
+                SendUserNotificationJob::dispatch(
+                    $winner->user_id,
+                    "🎉 Congratulations! You Won the Lucky Draw",
+                    "You have been selected as the winner for Period {$periodNumber} in '{$committee->name}'! Payout amount: Rs. " . number_format($period->target_amount),
+                    [
+                        'Committee' => $committee->name,
+                        'Winner' => $winner->member_name,
+                        'Period' => "Period #{$periodNumber}",
+                        'Estimated Payout' => "Rs. " . number_format($period->target_amount),
+                    ],
+                    [
+                        'type' => 'committee_draw_won',
+                        'committee_id' => $committee->id,
+                    ]
+                );
+            }
 
             return $draw->load('selectedMember');
         });

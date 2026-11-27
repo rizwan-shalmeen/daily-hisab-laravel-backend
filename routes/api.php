@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\V1\Admin\AdminDashboardController;
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\CommitteeController;
 use App\Http\Controllers\Api\V1\CustomerController;
 use App\Http\Controllers\Api\V1\ExpenseController;
 use App\Http\Controllers\Api\V1\IncomeController;
@@ -41,6 +42,18 @@ Route::prefix('v1')->group(function () {
 
         // Incomes
         Route::apiResource('incomes', IncomeController::class);
+
+        // Committee Management
+        Route::prefix('committees')->group(function () {
+            Route::get('/', [CommitteeController::class, 'index']);
+            Route::post('/', [CommitteeController::class, 'store']);
+            Route::post('join', [CommitteeController::class, 'join']);
+            Route::get('{id}', [CommitteeController::class, 'show']);
+            Route::post('{id}/members', [CommitteeController::class, 'addMember']);
+            Route::post('{id}/payments', [CommitteeController::class, 'recordPayment']);
+            Route::post('{id}/periods/{period}/draw', [CommitteeController::class, 'runDraw']);
+            Route::post('{id}/periods/{period}/payout', [CommitteeController::class, 'confirmPayout']);
+        });
 
         // Reports
         Route::prefix('reports')->group(function () {

@@ -12,10 +12,12 @@ class AuthService
 {
     public function register(array $data): array
     {
+        $normalizedPhone = \App\Services\User\UserSyncService::normalizePhoneNumber($data['phone_number']);
+
         $user = User::create([
             'name' => $data['name'],
             'email' => $data['email'],
-            'phone_number' => $data['phone_number'] ?? null,
+            'phone_number' => $normalizedPhone,
             'password' => Hash::make($data['password']),
             'role' => 'user',
             'is_active' => true,

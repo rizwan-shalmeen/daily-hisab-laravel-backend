@@ -103,6 +103,20 @@ class CommitteeService
                 ]);
             }
 
+            // Add any additional initial members provided during committee creation
+            if (!empty($data['initial_members']) && is_array($data['initial_members'])) {
+                foreach ($data['initial_members'] as $m) {
+                    if (!empty($m['member_name'])) {
+                        $this->addMember($committee, [
+                            'member_name' => trim($m['member_name']),
+                            'mobile_number' => $m['mobile_number'] ?? null,
+                            'payout_position' => $m['payout_position'] ?? null,
+                            'membership_status' => 'active',
+                        ], $user);
+                    }
+                }
+            }
+
             CommitteeActivityLog::create([
                 'id' => (string) Str::uuid(),
                 'committee_id' => $committee->id,

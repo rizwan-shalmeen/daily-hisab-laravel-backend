@@ -72,6 +72,10 @@ class CommitteeController extends Controller
             'rules_and_notes' => 'nullable|string',
             'join_as_member' => 'nullable|boolean',
             'creator_payout_position' => 'nullable|integer',
+            'initial_members' => 'nullable|array',
+            'initial_members.*.member_name' => 'required|string|max:255',
+            'initial_members.*.mobile_number' => 'nullable|string|max:25',
+            'initial_members.*.payout_position' => 'nullable|integer',
         ]);
 
         $committee = $this->committeeService->createCommittee($request->user(), $validated);

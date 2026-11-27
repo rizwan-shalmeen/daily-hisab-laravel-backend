@@ -82,6 +82,11 @@ class CommitteeService
                 } elseif ($committee->frequency === 'weekly') {
                     $periodStart->addWeeks($i - 1);
                     $periodDue->addWeeks($i - 1)->addDays($committee->due_day_of_period - 1);
+                } elseif ($committee->frequency === 'yearly') {
+                    $periodStart->addYears($i - 1);
+                    $periodDue->addYears($i - 1);
+                    $day = min((int) $committee->due_day_of_period, $periodDue->daysInMonth);
+                    $periodDue->day($day);
                 } else {
                     // monthly
                     $periodStart->addMonthsNoOverflow($i - 1);

@@ -60,7 +60,7 @@ class CommitteeController extends Controller
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'description' => 'nullable|string',
-            'frequency' => 'required|in:daily,weekly,monthly',
+            'frequency' => 'required|in:daily,weekly,monthly,yearly',
             'contribution_amount' => 'required|numeric|min:1',
             'currency' => 'nullable|string|max:10',
             'start_date' => 'required|date',

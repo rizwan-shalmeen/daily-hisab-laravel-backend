@@ -10,6 +10,8 @@ use App\Models\Customer;
 use App\Models\CustomerTransaction;
 use App\Models\Expense;
 use App\Models\ExpenseCategory;
+use App\Models\ExpenseGroup;
+use App\Models\GroupExpense;
 use App\Models\Income;
 use App\Models\SyncLog;
 use App\Models\User;
@@ -208,6 +210,20 @@ class AdminDashboardController extends Controller
             'success' => true,
             'message' => 'Sync error logs retrieved',
             'data' => $errors,
+        ]);
+    }
+
+    public function groups(Request $request): JsonResponse
+    {
+        $groups = ExpenseGroup::with(['creator:id,name,email,phone_number', 'activeMembers'])
+            ->withCount(['expenses'])
+            ->latest()
+            ->paginate(20);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Expense groups retrieved',
+            'data' => $groups,
         ]);
     }
 

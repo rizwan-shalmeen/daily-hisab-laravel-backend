@@ -5,6 +5,9 @@ use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CommitteeController;
 use App\Http\Controllers\Api\V1\CustomerController;
 use App\Http\Controllers\Api\V1\ExpenseController;
+use App\Http\Controllers\Api\V1\ExpenseGroupController;
+use App\Http\Controllers\Api\V1\GroupExpenseController;
+use App\Http\Controllers\Api\V1\GroupMemberController;
 use App\Http\Controllers\Api\V1\IncomeController;
 use App\Http\Controllers\Api\V1\KhataController;
 use App\Http\Controllers\Api\V1\ReportController;
@@ -56,6 +59,28 @@ Route::prefix('v1')->group(function () {
             Route::post('{id}/periods/{period}/payout', [CommitteeController::class, 'confirmPayout']);
         });
 
+        // Group Expenses Module
+        Route::prefix('groups')->group(function () {
+            Route::get('/', [ExpenseGroupController::class, 'index']);
+            Route::post('/', [ExpenseGroupController::class, 'store']);
+            Route::get('{id}', [ExpenseGroupController::class, 'show']);
+            Route::put('{id}', [ExpenseGroupController::class, 'update']);
+            Route::delete('{id}', [ExpenseGroupController::class, 'destroy']);
+            Route::get('{id}/dashboard', [ExpenseGroupController::class, 'dashboard']);
+
+            // Members
+            Route::get('{id}/members', [GroupMemberController::class, 'index']);
+            Route::post('{id}/members', [GroupMemberController::class, 'store']);
+            Route::delete('{id}/members/{memberId}', [GroupMemberController::class, 'destroy']);
+
+            // Expenses
+            Route::get('{id}/expenses', [GroupExpenseController::class, 'index']);
+            Route::post('{id}/expenses', [GroupExpenseController::class, 'store']);
+            Route::get('{id}/expenses/{expenseId}', [GroupExpenseController::class, 'show']);
+            Route::put('{id}/expenses/{expenseId}', [GroupExpenseController::class, 'update']);
+            Route::delete('{id}/expenses/{expenseId}', [GroupExpenseController::class, 'destroy']);
+        });
+
         // Reports
         Route::prefix('reports')->group(function () {
             Route::get('dashboard', [ReportController::class, 'dashboard']);
@@ -78,6 +103,7 @@ Route::prefix('v1')->group(function () {
             Route::delete('users/{user}', [AdminDashboardController::class, 'deleteUserAccount']);
             Route::get('categories', [AdminDashboardController::class, 'categories']);
             Route::post('categories', [AdminDashboardController::class, 'storeCategory']);
+            Route::get('groups', [AdminDashboardController::class, 'groups']);
             Route::get('sync-errors', [AdminDashboardController::class, 'syncErrors']);
             Route::get('activity-logs', [AdminDashboardController::class, 'activityLogs']);
         });

@@ -4,6 +4,7 @@ namespace App\Services\Expenses;
 
 use App\Models\Expense;
 use App\Models\ExpenseCategory;
+use App\Models\ExpenseItem;
 use App\Models\Income;
 use App\Models\IncomeCategory;
 use App\Models\User;
@@ -15,7 +16,7 @@ class ExpenseTrackingService
 {
     public function getExpenses(User $user, ?string $month = null, ?string $categoryId = null)
     {
-        $query = $user->expenses()->with('category')->latest('transaction_date');
+        $query = $user->expenses()->with(['category', 'items'])->latest('transaction_date');
 
         if ($month) {
             $start = Carbon::parse($month)->startOfMonth()->toDateString();
@@ -34,34 +35,82 @@ class ExpenseTrackingService
     {
         return DB::transaction(function () use ($user, $data) {
             if (!empty($data['idempotency_key'])) {
-                $existing = Expense::where('idempotency_key', $data['idempotency_key'])->first();
+                $existing = Expense::with('items')->where('idempotency_key', $data['idempotency_key'])->first();
                 if ($existing) {
                     return $existing;
                 }
             }
 
-            return $user->expenses()->create([
+            $itemsData = $data['items'] ?? [];
+            $amount = $data['amount'] ?? 0;
+
+            if (!empty($itemsData)) {
+                $totalCents = 0;
+                foreach ($itemsData as $item) {
+                    $totalCents += (int) round(((float) $item['price']) * 100);
+                }
+                $amount = number_format($totalCents / 100, 2, '.', '');
+            }
+
+            $expense = $user->expenses()->create([
                 'id' => $data['id'] ?? (string) Str::uuid(),
                 'category_id' => $data['category_id'] ?? null,
-                'amount' => $data['amount'],
+                'amount' => $amount,
                 'transaction_date' => $data['transaction_date'],
                 'description' => $data['description'] ?? null,
                 'idempotency_key' => $data['idempotency_key'] ?? null,
                 'version' => 1,
             ]);
+
+            foreach ($itemsData as $item) {
+                $cents = (int) round(((float) $item['price']) * 100);
+                ExpenseItem::create([
+                    'id' => $item['id'] ?? (string) Str::uuid(),
+                    'expense_id' => $expense->id,
+                    'purpose' => trim($item['purpose']),
+                    'price' => number_format($cents / 100, 2, '.', ''),
+                ]);
+            }
+
+            return $expense->load(['category', 'items']);
         });
     }
 
     public function updateExpense(Expense $expense, array $data): Expense
     {
-        $expense->update([
-            'category_id' => $data['category_id'] ?? $expense->category_id,
-            'amount' => $data['amount'] ?? $expense->amount,
-            'transaction_date' => $data['transaction_date'] ?? $expense->transaction_date,
-            'description' => $data['description'] ?? $expense->description,
-            'version' => $expense->version + 1,
-        ]);
-        return $expense;
+        return DB::transaction(function () use ($expense, $data) {
+            $itemsData = $data['items'] ?? null;
+            $amount = $data['amount'] ?? $expense->amount;
+
+            if (is_array($itemsData) && !empty($itemsData)) {
+                $totalCents = 0;
+                foreach ($itemsData as $item) {
+                    $totalCents += (int) round(((float) $item['price']) * 100);
+                }
+                $amount = number_format($totalCents / 100, 2, '.', '');
+
+                ExpenseItem::where('expense_id', $expense->id)->forceDelete();
+                foreach ($itemsData as $item) {
+                    $cents = (int) round(((float) $item['price']) * 100);
+                    ExpenseItem::create([
+                        'id' => $item['id'] ?? (string) Str::uuid(),
+                        'expense_id' => $expense->id,
+                        'purpose' => trim($item['purpose']),
+                        'price' => number_format($cents / 100, 2, '.', ''),
+                    ]);
+                }
+            }
+
+            $expense->update([
+                'category_id' => $data['category_id'] ?? $expense->category_id,
+                'amount' => $amount,
+                'transaction_date' => $data['transaction_date'] ?? $expense->transaction_date,
+                'description' => $data['description'] ?? $expense->description,
+                'version' => $expense->version + 1,
+            ]);
+
+            return $expense->load(['category', 'items']);
+        });
     }
 
     public function deleteExpense(Expense $expense): bool

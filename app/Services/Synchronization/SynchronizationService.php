@@ -7,6 +7,7 @@ use App\Models\CustomerTransaction;
 use App\Models\Device;
 use App\Models\Expense;
 use App\Models\ExpenseCategory;
+use App\Models\ExpenseItem;
 use App\Models\Income;
 use App\Models\IncomeCategory;
 use App\Models\SyncLog;
@@ -182,12 +183,22 @@ class SynchronizationService
                         continue;
                     }
 
+                    $itemsData = $exp['items'] ?? [];
+                    $expAmount = $exp['amount'];
+                    if (!empty($itemsData)) {
+                        $totalCents = 0;
+                        foreach ($itemsData as $it) {
+                            $totalCents += (int) round(((float) $it['price']) * 100);
+                        }
+                        $expAmount = number_format($totalCents / 100, 2, '.', '');
+                    }
+
                     if (!$existing) {
-                        Expense::create([
+                        $expenseModel = Expense::create([
                             'id' => $exp['id'],
                             'user_id' => $user->id,
                             'category_id' => $exp['category_id'] ?? null,
-                            'amount' => $exp['amount'],
+                            'amount' => $expAmount,
                             'transaction_date' => $exp['transaction_date'],
                             'description' => $exp['description'] ?? null,
                             'idempotency_key' => $exp['idempotency_key'] ?? null,
@@ -196,17 +207,40 @@ class SynchronizationService
                             'updated_at' => Carbon::parse($exp['updated_at']),
                             'deleted_at' => !empty($exp['deleted_at']) ? Carbon::parse($exp['deleted_at']) : null,
                         ]);
+
+                        foreach ($itemsData as $it) {
+                            $cents = (int) round(((float) $it['price']) * 100);
+                            ExpenseItem::create([
+                                'id' => $it['id'] ?? (string) Str::uuid(),
+                                'expense_id' => $expenseModel->id,
+                                'purpose' => trim($it['purpose']),
+                                'price' => number_format($cents / 100, 2, '.', ''),
+                            ]);
+                        }
                     } else {
                         if (($exp['version'] ?? 1) >= $existing->version) {
                             $existing->update([
                                 'category_id' => $exp['category_id'] ?? null,
-                                'amount' => $exp['amount'],
+                                'amount' => $expAmount,
                                 'transaction_date' => $exp['transaction_date'],
                                 'description' => $exp['description'] ?? null,
                                 'version' => ($exp['version'] ?? 1) + 1,
                                 'updated_at' => Carbon::parse($exp['updated_at']),
                                 'deleted_at' => !empty($exp['deleted_at']) ? Carbon::parse($exp['deleted_at']) : null,
                             ]);
+
+                            if (!empty($itemsData)) {
+                                ExpenseItem::where('expense_id', $existing->id)->forceDelete();
+                                foreach ($itemsData as $it) {
+                                    $cents = (int) round(((float) $it['price']) * 100);
+                                    ExpenseItem::create([
+                                        'id' => $it['id'] ?? (string) Str::uuid(),
+                                        'expense_id' => $existing->id,
+                                        'purpose' => trim($it['purpose']),
+                                        'price' => number_format($cents / 100, 2, '.', ''),
+                                    ]);
+                                }
+                            }
                         } else {
                             $conflicts++;
                         }
@@ -258,6 +292,7 @@ class SynchronizationService
             ->get();
 
         $expenses = Expense::withTrashed()
+            ->with('items')
             ->where('user_id', $user->id)
             ->when($sinceDate, fn($q) => $q->where('updated_at', '>=', $sinceDate))
             ->get();

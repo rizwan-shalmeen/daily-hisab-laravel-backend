@@ -40,4 +40,9 @@ class Expense extends Model
     {
         return $this->belongsTo(ExpenseCategory::class, 'category_id');
     }
+
+    public function items()
+    {
+        return $this->hasMany(ExpenseItem::class, 'expense_id');
+    }
 }

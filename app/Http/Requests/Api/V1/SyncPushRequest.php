@@ -62,6 +62,10 @@ class SyncPushRequest extends FormRequest
             'expenses.*.created_at' => ['required', 'string'],
             'expenses.*.updated_at' => ['required', 'string'],
             'expenses.*.deleted_at' => ['nullable', 'string'],
+            'expenses.*.items' => ['nullable', 'array'],
+            'expenses.*.items.*.id' => ['nullable', 'uuid'],
+            'expenses.*.items.*.purpose' => ['required_with:expenses.*.items', 'string', 'max:255'],
+            'expenses.*.items.*.price' => ['required_with:expenses.*.items', 'numeric', 'gt:0'],
         ];
     }
 }

@@ -17,6 +17,14 @@ class ExpenseResource extends JsonResource
             'amount' => (string) $this->amount,
             'transaction_date' => $this->transaction_date?->format('Y-m-d'),
             'description' => $this->description,
+            'items' => $this->whenLoaded('items', function () {
+                return $this->items->map(fn ($item) => [
+                    'id' => $item->id,
+                    'expense_id' => $item->expense_id,
+                    'purpose' => $item->purpose,
+                    'price' => (string) $item->price,
+                ]);
+            }, []),
             'idempotency_key' => $this->idempotency_key,
             'version' => $this->version,
             'created_at' => $this->created_at?->toIso8601String(),

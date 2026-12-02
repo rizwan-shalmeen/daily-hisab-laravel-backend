@@ -22,27 +22,23 @@ class GroupService
 
             $groupId = $data['id'] ?? (string) Str::uuid();
 
-            $group = ExpenseGroup::create([
-                'id' => $groupId,
-                'created_by' => $userId,
-                'name' => trim($data['name']),
-                'description' => $data['description'] ?? null,
-                'status' => 'active',
-                'version' => 1,
-            ]);
-
             // Track phone numbers to prevent duplicates inside the group
             $seenPhones = [];
+            $preparedMembers = [];
+            $memberNames = [];
 
             // 1. Automatically register the creator as a group member
             $creatorPhone = $user->phone_number ? trim($user->phone_number) : null;
             if ($creatorPhone) {
                 $seenPhones[$creatorPhone] = true;
             }
+            if (!empty(trim($user->name))) {
+                $memberNames[] = trim($user->name);
+            }
 
-            ExpenseGroupMember::create([
+            $preparedMembers[] = [
                 'id' => (string) Str::uuid(),
-                'group_id' => $group->id,
+                'group_id' => $groupId,
                 'user_id' => $user->id,
                 'member_name' => $user->name,
                 'phone' => $creatorPhone,
@@ -50,9 +46,9 @@ class GroupService
                 'is_creator' => true,
                 'joined_at' => now(),
                 'version' => 1,
-            ]);
+            ];
 
-            // 2. Add members provided in the request
+            // 2. Prepare members provided in the request
             $members = $data['members'] ?? [];
             foreach ($members as $m) {
                 $mName = trim($m['member_name'] ?? $m['name'] ?? '');
@@ -79,9 +75,10 @@ class GroupService
                     }
                 }
 
-                ExpenseGroupMember::create([
+                $memberNames[] = $mName;
+                $preparedMembers[] = [
                     'id' => $m['id'] ?? (string) Str::uuid(),
-                    'group_id' => $group->id,
+                    'group_id' => $groupId,
                     'user_id' => $linkedUserId,
                     'member_name' => $mName,
                     'phone' => $mPhone,
@@ -89,7 +86,28 @@ class GroupService
                     'is_creator' => false,
                     'joined_at' => now(),
                     'version' => 1,
-                ]);
+                ];
+            }
+
+            // Generate group name from member names separated by ", " if not provided
+            $providedName = trim($data['name'] ?? '');
+            $generatedName = implode(', ', array_filter($memberNames));
+            $finalGroupName = $providedName !== '' ? $providedName : ($generatedName !== '' ? $generatedName : 'Expense Group');
+            if (mb_strlen($finalGroupName) > 255) {
+                $finalGroupName = mb_substr($finalGroupName, 0, 252) . '...';
+            }
+
+            $group = ExpenseGroup::create([
+                'id' => $groupId,
+                'created_by' => $userId,
+                'name' => $finalGroupName,
+                'description' => $data['description'] ?? null,
+                'status' => 'active',
+                'version' => 1,
+            ]);
+
+            foreach ($preparedMembers as $memberData) {
+                ExpenseGroupMember::create($memberData);
             }
 
             return $group->load(['activeMembers', 'creator']);

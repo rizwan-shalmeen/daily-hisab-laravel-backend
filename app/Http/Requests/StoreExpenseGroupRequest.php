@@ -15,9 +15,9 @@ class StoreExpenseGroupRequest extends FormRequest
     {
         return [
             'id' => 'nullable|uuid',
-            'name' => 'required|string|max:255',
+            'name' => 'nullable|string|max:255',
             'description' => 'nullable|string|max:1000',
-            'members' => 'nullable|array',
+            'members' => 'required|array|min:1',
             'members.*.id' => 'nullable|uuid',
             'members.*.member_name' => 'required_with:members|string|max:255',
             'members.*.phone' => 'nullable|string|max:50',

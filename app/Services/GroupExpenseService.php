@@ -2,11 +2,16 @@
 
 namespace App\Services;
 
+use App\Models\Customer;
+use App\Models\CustomerTransaction;
+use App\Models\Expense;
 use App\Models\ExpenseGroup;
 use App\Models\ExpenseGroupMember;
+use App\Models\ExpenseItem;
 use App\Models\GroupExpense;
 use App\Models\GroupExpenseItem;
 use App\Models\GroupExpenseSplit;
+use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -97,17 +102,21 @@ class GroupExpenseService
             $remainderCents = $totalCents % $numMembers;
 
             // Distribute 1 cent to the first $remainderCents members
+            $createdSplits = [];
             foreach ($activeMembers as $index => $member) {
                 $memberShareCents = $baseShareCents + ($index < $remainderCents ? 1 : 0);
                 $shareAmount = number_format($memberShareCents / 100, 2, '.', '');
 
-                GroupExpenseSplit::create([
+                $createdSplits[] = GroupExpenseSplit::create([
                     'id' => (string) Str::uuid(),
                     'expense_id' => $expense->id,
                     'member_id' => $member->id,
                     'share_amount' => $shareAmount,
                 ]);
             }
+
+            $purposesSummary = collect($preparedItems)->pluck('purpose')->filter()->implode(', ');
+            $this->syncShareAndUdhaar($expense, $group, $payer, $createdSplits, $purposesSummary);
 
             return $expense->load(['items', 'splits.member', 'payer']);
         });
@@ -211,10 +220,202 @@ class GroupExpenseService
     }
 
     /**
-     * Delete an expense.
+     * Delete an expense and clean up linked personal share & udhaar entries.
      */
     public function deleteExpense(GroupExpense $expense): void
     {
-        $expense->delete();
+        DB::transaction(function () use ($expense) {
+            $this->cleanupLinkedRecords($expense->id);
+            $expense->delete();
+        });
+    }
+
+    /**
+     * Normalize a phone string for reliable matching across formats (03xx vs +923xx).
+     */
+    public function normalizePhone(?string $phone): string
+    {
+        if (!$phone) {
+            return '';
+        }
+        $digits = preg_replace('/\D+/', '', trim($phone));
+        if (str_starts_with($digits, '0092') && strlen($digits) >= 14) {
+            $digits = '0' . substr($digits, 4);
+        } elseif (str_starts_with($digits, '92') && strlen($digits) === 12) {
+            $digits = '0' . substr($digits, 2);
+        }
+        return $digits;
+    }
+
+    /**
+     * Find a User by phone number (exact or normalized).
+     */
+    protected function findUserByPhone(?string $phone): ?User
+    {
+        $trimmed = trim((string) $phone);
+        if ($trimmed === '') {
+            return null;
+        }
+        $exact = User::where('phone_number', $trimmed)->first();
+        if ($exact) {
+            return $exact;
+        }
+        $norm = $this->normalizePhone($trimmed);
+        if ($norm === '') {
+            return null;
+        }
+        return User::whereNotNull('phone_number')
+            ->get()
+            ->first(fn ($u) => $this->normalizePhone($u->phone_number) === $norm);
+    }
+
+    /**
+     * Find a Customer of $userId by phone number (exact or normalized).
+     */
+    protected function findCustomerByPhone(int $userId, ?string $phone): ?Customer
+    {
+        $trimmed = trim((string) $phone);
+        if ($trimmed === '') {
+            return null;
+        }
+        $exact = Customer::where('user_id', $userId)->where('phone_number', $trimmed)->first();
+        if ($exact) {
+            return $exact;
+        }
+        $norm = $this->normalizePhone($trimmed);
+        if ($norm === '') {
+            return null;
+        }
+        return Customer::where('user_id', $userId)
+            ->whereNotNull('phone_number')
+            ->get()
+            ->first(fn ($c) => $this->normalizePhone($c->phone_number) === $norm);
+    }
+
+    /**
+     * Automatically create:
+     * 1. Payer's equal share as a Personal Expense (matched by payer's phone).
+     * 2. Each other active member's equal share as Udhaar (credit_given) matched by their phone.
+     */
+    public function syncShareAndUdhaar(
+        GroupExpense $expense,
+        ExpenseGroup $group,
+        ExpenseGroupMember $payer,
+        iterable $splits,
+        string $purposesSummary = ''
+    ): void {
+        $payerUser = $this->findUserByPhone($payer->phone);
+        if (!$payerUser && $payer->user_id) {
+            $payerUser = User::find($payer->user_id);
+        }
+
+        if (!$payerUser) {
+            return;
+        }
+
+        $summaryLabel = trim($purposesSummary) !== '' ? trim($purposesSummary) : 'Group Expense';
+        $expenseDate = $expense->expense_date instanceof \DateTimeInterface
+            ? $expense->expense_date->format('Y-m-d')
+            : (string) $expense->expense_date;
+
+        foreach ($splits as $split) {
+            $shareAmount = (string) $split->share_amount;
+            if ((float) $shareAmount <= 0) {
+                continue;
+            }
+
+            if ($split->member_id === $payer->id) {
+                // 1. Add Payer's share into Payer's Personal Expenses
+                $shareKey = "group_expense_share:{$expense->id}:{$payer->id}";
+                if (Expense::withTrashed()->where('idempotency_key', $shareKey)->doesntExist()) {
+                    $personalExpense = Expense::create([
+                        'id' => (string) Str::uuid(),
+                        'user_id' => $payerUser->id,
+                        'category_id' => null,
+                        'amount' => $shareAmount,
+                        'transaction_date' => $expenseDate,
+                        'description' => "{$group->name}: {$summaryLabel}",
+                        'idempotency_key' => $shareKey,
+                        'version' => 1,
+                    ]);
+
+                    ExpenseItem::create([
+                        'id' => (string) Str::uuid(),
+                        'expense_id' => $personalExpense->id,
+                        'purpose' => "{$group->name}: {$summaryLabel} (Your Share)",
+                        'price' => $shareAmount,
+                    ]);
+                }
+            } else {
+                // 2. Add each other member's share into Payer's Udhaar (credit_given) by member's phone
+                $otherMember = ExpenseGroupMember::find($split->member_id);
+                if (!$otherMember) {
+                    continue;
+                }
+
+                $otherPhone = trim((string) ($otherMember->phone ?? ''));
+                $customer = $this->findCustomerByPhone($payerUser->id, $otherPhone);
+                if (!$customer && $otherPhone === '') {
+                    $customer = Customer::where('user_id', $payerUser->id)
+                        ->whereRaw('LOWER(name) = ?', [strtolower($otherMember->member_name)])
+                        ->first();
+                }
+
+                if (!$customer) {
+                    $customer = Customer::create([
+                        'id' => (string) Str::uuid(),
+                        'user_id' => $payerUser->id,
+                        'name' => $otherMember->member_name,
+                        'phone_number' => $otherPhone !== '' ? $otherPhone : null,
+                        'is_archived' => false,
+                        'current_balance' => '0.00',
+                        'version' => 1,
+                    ]);
+                }
+
+                $udhaarKey = "group_expense_udhaar:{$expense->id}:{$otherMember->id}";
+                if (CustomerTransaction::withTrashed()->where('idempotency_key', $udhaarKey)->doesntExist()) {
+                    CustomerTransaction::create([
+                        'id' => (string) Str::uuid(),
+                        'user_id' => $payerUser->id,
+                        'customer_id' => $customer->id,
+                        'type' => 'credit_given',
+                        'amount' => $shareAmount,
+                        'transaction_date' => $expenseDate,
+                        'description' => "Group ({$group->name}): {$summaryLabel}",
+                        'idempotency_key' => $udhaarKey,
+                        'version' => 1,
+                    ]);
+
+                    $customer->recalculateBalance();
+                }
+            }
+        }
+    }
+
+    /**
+     * Soft-delete personal expense & udhaar records generated for a group expense.
+     */
+    public function cleanupLinkedRecords(string $groupExpenseId): void
+    {
+        $shareExpenses = Expense::where('idempotency_key', 'like', "group_expense_share:{$groupExpenseId}:%")->get();
+        foreach ($shareExpenses as $exp) {
+            ExpenseItem::where('expense_id', $exp->id)->delete();
+            $exp->delete();
+        }
+
+        $udhaarTxs = CustomerTransaction::where('idempotency_key', 'like', "group_expense_udhaar:{$groupExpenseId}:%")->get();
+        $affectedCustomerIds = [];
+        foreach ($udhaarTxs as $tx) {
+            $affectedCustomerIds[$tx->customer_id] = true;
+            $tx->delete();
+        }
+
+        foreach (array_keys($affectedCustomerIds) as $custId) {
+            $customer = Customer::find($custId);
+            if ($customer) {
+                $customer->recalculateBalance();
+            }
+        }
     }
 }

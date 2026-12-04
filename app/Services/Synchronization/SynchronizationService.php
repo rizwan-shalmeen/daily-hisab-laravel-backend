@@ -17,6 +17,7 @@ use App\Models\Income;
 use App\Models\IncomeCategory;
 use App\Models\SyncLog;
 use App\Models\User;
+use App\Services\GroupExpenseService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -383,17 +384,32 @@ class SynchronizationService
                             ->get();
 
                         $numMembers = $activeMembers->count();
+                        $createdSplits = [];
                         if ($numMembers > 0 && $totalCents > 0) {
                             $baseShareCents = intdiv($totalCents, $numMembers);
                             $remainderCents = $totalCents % $numMembers;
                             foreach ($activeMembers as $index => $member) {
                                 $memberShareCents = $baseShareCents + ($index < $remainderCents ? 1 : 0);
-                                GroupExpenseSplit::create([
+                                $createdSplits[] = GroupExpenseSplit::create([
                                     'id' => (string) Str::uuid(),
                                     'expense_id' => $existingGExp->id,
                                     'member_id' => $member->id,
                                     'share_amount' => number_format($memberShareCents / 100, 2, '.', ''),
                                 ]);
+                            }
+                        }
+
+                        if (empty($gExp['deleted_at'])) {
+                            $payer = ExpenseGroupMember::find($gExp['payer_member_id']);
+                            if ($payer && !empty($createdSplits)) {
+                                $purposesSummary = collect($itemsData)->pluck('purpose')->filter()->implode(', ');
+                                app(GroupExpenseService::class)->syncShareAndUdhaar(
+                                    $existingGExp,
+                                    $group,
+                                    $payer,
+                                    $createdSplits,
+                                    $purposesSummary
+                                );
                             }
                         }
                     } else {
@@ -407,6 +423,9 @@ class SynchronizationService
                                 'updated_at' => Carbon::parse($gExp['updated_at']),
                                 'deleted_at' => !empty($gExp['deleted_at']) ? Carbon::parse($gExp['deleted_at']) : null,
                             ]);
+                            if (!empty($gExp['deleted_at'])) {
+                                app(GroupExpenseService::class)->cleanupLinkedRecords($existingGExp->id);
+                            }
                         } else {
                             $conflicts++;
                         }
